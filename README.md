@@ -28,6 +28,43 @@ Only what `bindgen` loads at run time is included. The compiler drivers and z3 a
 
 ## Using the toolchain in a workflow
 
+### Option 1: Using the GitHub Action (recommended)
+
+Use the action from the GitHub Action Marketplace:
+
+```yaml
+- name: Install LLVM toolchain
+  uses: sctg-development/macos-x86_64-toolchain@v1
+  with:
+    toolchain-version: '23.1.7'
+```
+
+Use the `llvm-version` input if you need to specify the LLVM shared library version separately:
+
+```yaml
+- name: Install LLVM toolchain
+  uses: sctg-development/macos-x86_64-toolchain@v1
+  with:
+    toolchain-version: '23.1.7'
+    llvm-version: '23'
+```
+
+Access outputs for programmatic use:
+
+```yaml
+- name: Install LLVM toolchain
+  id: llvm
+  uses: sctg-development/macos-x86_64-toolchain@v1
+  with:
+    toolchain-version: '23.1.7'
+
+- name: Use toolchain
+  run: |
+    echo "libclang at: ${{ steps.llvm.outputs.libclang-path }}"
+```
+
+### Option 2: Manual installation
+
 Download the archive, check its checksum before extracting it, then point `LIBCLANG_PATH` at its `lib` directory:
 
 ```yaml
@@ -43,7 +80,33 @@ Download the archive, check its checksum before extracting it, then point `LIBCL
     echo "LIBCLANG_PATH=$PWD/$TOOLCHAIN/lib" >> "$GITHUB_ENV"
 ```
 
-`libclang.dylib` finds `libLLVM` through `@loader_path`, so the two files must stay in the same `lib` directory.
+### Note on dynamic library loading
+
+`libclang.dylib` finds `libLLVM` through `@loader_path`, so the two files must stay in the same `lib` directory. The action handles this automatically by extracting the archive in place.
+
+## GitHub Action
+
+This repository provides a reusable GitHub Action in `action.yml`. After publishing the action to the GitHub Action Marketplace, you can use it in any workflow:
+
+**Inputs:**
+- `toolchain-version` (default: `23.1.7`): Version of the LLVM toolchain (e.g., "23.1.7")
+- `llvm-version` (default: `""`): LLVM version for libLLVM library matching (e.g., "23"). If empty, uses `toolchain-version`.
+- `set-env` (default: `true`): Set `LIBCLANG_PATH` environment variable automatically.
+
+**Outputs:**
+- `libclang-path`: Path to the libclang library
+- `archive-path`: Path to the extracted archive
+
+## Publishing the GitHub Action
+
+To publish the action to the GitHub Action Marketplace:
+
+1. Create a new release or update `action.yml`/`action.yaml` in your repository
+2. Go to https://github.com/sctg-development/macos-x86_64-toolchain and click "Settings" > "Actions" > "General"
+3. Ensure "Allow all users and workflows to use actions from this repository" is enabled
+4. Use in workflows: `uses: sctg-development/macos-x86_64-toolchain@v1` (or the appropriate tag)
+
+For a dedicated action in the Marketplace, you would fork this repository and create a separate GitHub App for the action.
 
 ## Publishing a new version
 
@@ -59,3 +122,4 @@ Download the archive, check its checksum before extracting it, then point `LIBCL
 - `README.md`: this file, the index of the documentation.
 - `LICENSE.TXT`: the license of the redistributed LLVM binaries.
 - `scripts/package.sh`: builds the release archive from a local Homebrew installation.
+- `action.yml`: GitHub Action for easy installation in workflows.

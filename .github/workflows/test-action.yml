@@ -1,0 +1,206 @@
+# Copyright (c) 2026 Ronan Le Meillat - SCTG Development
+#
+# Licensed under the Apache License, Version 2.0 with LLVM Exceptions (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://llvm.org/LICENSE.txt
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+name: Test Action
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-action:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LLVM toolchain
+        id: install
+        uses: ./
+        with:
+          toolchain-version: '23.1.7'
+
+      - name: Verify installation layout and architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          test -n "${LIBCLANG_PATH:-}"
+          test -d "${LIBCLANG_PATH}"
+          test -f "${LIBCLANG_PATH}/libclang.dylib"
+          test -f "${LIBCLANG_PATH}/libLLVM.23.1.dylib"
+          test -f "${LIBCLANG_PATH}/../LICENSE.TXT"
+
+          includes=("${LIBCLANG_PATH}"/clang/*/include)
+          test "${#includes[@]}" -eq 1
+          resource_include="${includes[0]}"
+          test -f "${resource_include}/stdbool.h"
+          test -f "${resource_include}/stddef.h"
+
+          lipo -archs "${LIBCLANG_PATH}/libclang.dylib" | grep -qw "x86_64"
+          lipo -archs "${LIBCLANG_PATH}/libLLVM.23.1.dylib" | grep -qw "x86_64"
+          otool -L "${LIBCLANG_PATH}/libclang.dylib"
+
+      - name: Compile and run dlopen validation program
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          includes=("${LIBCLANG_PATH}"/clang/*/include)
+          test "${#includes[@]}" -eq 1
+          resource_include="${includes[0]}"
+
+          cat > sample.c << 'EOF'
+          #include <stdbool.h>
+
+          bool is_positive(int x) {
+              return x > 0;
+          }
+          EOF
+
+          cat > test_libclang.c << 'EOF'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+
+          typedef struct {
+              const void *data;
+              unsigned private_flags;
+          } CXString;
+
+          typedef void *CXIndex;
+          typedef void *CXTranslationUnit;
+
+          typedef CXString (*fn_get_version)(void);
+          typedef const char *(*fn_get_cstring)(CXString);
+          typedef void (*fn_dispose_string)(CXString);
+          typedef CXIndex (*fn_create_index)(int, int);
+          typedef void (*fn_dispose_index)(CXIndex);
+          typedef CXTranslationUnit (*fn_parse_tu)(
+              CXIndex, const char *, const char *const *, int, void *, unsigned, unsigned);
+          typedef unsigned (*fn_get_num_diags)(CXTranslationUnit);
+          typedef void (*fn_dispose_tu)(CXTranslationUnit);
+
+          static void *load_sym(void *handle, const char *name) {
+              dlerror();
+              void *sym = dlsym(handle, name);
+              const char *err = dlerror();
+              if (err != NULL || sym == NULL) {
+                  fprintf(stderr, "dlsym(%s) failed: %s\n", name, err ? err : "null symbol");
+                  exit(1);
+              }
+              return sym;
+          }
+
+          int main(int argc, char **argv) {
+              if (argc != 4) {
+                  fprintf(stderr, "usage: %s <libclang.dylib> <resource_include> <sample.c>\n", argv[0]);
+                  return 1;
+              }
+
+              void *handle = dlopen(argv[1], RTLD_NOW);
+              if (!handle) {
+                  fprintf(stderr, "dlopen(%s) failed: %s\n", argv[1], dlerror());
+                  return 1;
+              }
+
+              fn_get_version get_version = (fn_get_version)load_sym(handle, "clang_getClangVersion");
+              fn_get_cstring get_cstring = (fn_get_cstring)load_sym(handle, "clang_getCString");
+              fn_dispose_string dispose_string = (fn_dispose_string)load_sym(handle, "clang_disposeString");
+              fn_create_index create_index = (fn_create_index)load_sym(handle, "clang_createIndex");
+              fn_dispose_index dispose_index = (fn_dispose_index)load_sym(handle, "clang_disposeIndex");
+              fn_parse_tu parse_tu = (fn_parse_tu)load_sym(handle, "clang_parseTranslationUnit");
+              fn_get_num_diags get_num_diags = (fn_get_num_diags)load_sym(handle, "clang_getNumDiagnostics");
+              fn_dispose_tu dispose_tu = (fn_dispose_tu)load_sym(handle, "clang_disposeTranslationUnit");
+
+              CXString ver = get_version();
+              const char *ver_str = get_cstring(ver);
+              if (!ver_str || ver_str[0] == '\0') {
+                  fprintf(stderr, "empty clang version string\n");
+                  dispose_string(ver);
+                  dlclose(handle);
+                  return 1;
+              }
+              printf("Loaded: %s\n", ver_str);
+              dispose_string(ver);
+
+              CXIndex idx = create_index(0, 0);
+              if (!idx) {
+                  fprintf(stderr, "clang_createIndex failed\n");
+                  dlclose(handle);
+                  return 1;
+              }
+
+              const char *args[] = { "-isystem", argv[2] };
+              CXTranslationUnit tu = parse_tu(idx, argv[3], args, 2, NULL, 0, 0);
+              if (!tu) {
+                  fprintf(stderr, "clang_parseTranslationUnit failed\n");
+                  dispose_index(idx);
+                  dlclose(handle);
+                  return 1;
+              }
+
+              unsigned diags = get_num_diags(tu);
+              printf("Diagnostics count: %u\n", diags);
+              dispose_tu(tu);
+              dispose_index(idx);
+              dlclose(handle);
+
+              if (diags != 0) {
+                  fprintf(stderr, "expected 0 diagnostics, got %u\n", diags);
+                  return 1;
+              }
+              return 0;
+          }
+          EOF
+
+          clang -arch x86_64 -Wall -Wextra -Werror -o test_libclang test_libclang.c
+          ./test_libclang "${LIBCLANG_PATH}/libclang.dylib" "${resource_include}" sample.c
+
+      - name: Compile and run direct-linked test program
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > test_link.c << 'EOF'
+          #include <stdio.h>
+
+          typedef struct {
+              const void *data;
+              unsigned private_flags;
+          } CXString;
+
+          extern CXString clang_getClangVersion(void);
+          extern const char *clang_getCString(CXString);
+          extern void clang_disposeString(CXString);
+
+          int main(void) {
+              CXString ver = clang_getClangVersion();
+              const char *s = clang_getCString(ver);
+              if (!s || s[0] == '\0') {
+                  clang_disposeString(ver);
+                  return 1;
+              }
+              printf("Linked libclang: %s\n", s);
+              clang_disposeString(ver);
+              return 0;
+          }
+          EOF
+
+          clang -arch x86_64 -Wall -Wextra -Werror -L"${LIBCLANG_PATH}" -lclang -Wl,-rpath,"${LIBCLANG_PATH}" -o test_link test_link.c
+          ./test_link
