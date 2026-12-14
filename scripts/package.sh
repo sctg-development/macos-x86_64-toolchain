@@ -20,6 +20,7 @@
 #
 # Dependencies that Homebrew links by absolute path (z3, zstd) are copied next to LLVM and referenced through
 # @loader_path: a CI runner has no /usr/local/opt. Revision 1 omitted them and could not be loaded.
+# Revision 2 loaded through dlopen but not when linked directly, because its install names were @loader_path.
 #
 # Not included: the compiler drivers and the test tools. The client build does not run them.
 set -euo pipefail
@@ -71,10 +72,12 @@ cp -L "$prefix/lib/libLLVM.${version%%.*}."*.dylib "$stage/$name/lib/" 2>/dev/nu
 ls "$stage/$name/lib"/libLLVM.*.dylib >/dev/null 2>&1 || { echo "libLLVM not found in $prefix/lib" >&2; exit 1; }
 bundle_homebrew_deps "$lib_dir/libLLVM.${version%%.*}."*.dylib
 bundle_homebrew_deps "$lib_dir/libclang.dylib"
-# Give every library a relative install name, then fail here (not on the runner) if an absolute
+# Give every library a relocatable install name, then fail here (not on the runner) if an absolute
 # /usr/local path is still a dependency. The first line of `otool -L` is the library's own name: skip it.
 for f in "$lib_dir"/*.dylib; do
-    install_name_tool -id "@loader_path/$(basename "$f")" "$f"
+    # @rpath, not @loader_path: a program linked directly against libclang (-lclang with -rpath) resolves
+    # @loader_path against its own directory, where the library is not. @rpath follows the program's rpath.
+    install_name_tool -id "@rpath/$(basename "$f")" "$f"
     codesign --force --sign - "$f"
     if otool -L "$f" | awk 'NR > 1 {print $1}' | grep -q "^${brew_prefix}/"; then
         echo "$f still refers to $prefix" >&2
