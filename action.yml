@@ -32,10 +32,18 @@ inputs:
 branding:
   icon: 'code'
   color: 'blue'
+outputs:
+  libclang-path:
+    description: 'Path to the libclang library'
+    value: ${{ steps.install.outputs.libclang-path }}
+  archive-path:
+    description: 'Path to the extracted archive'
+    value: ${{ steps.install.outputs.archive-path }}
 runs:
   using: 'composite'
   steps:
     - name: Download and install toolchain
+      id: install
       shell: bash
       env:
         TOOLCHAIN_VERSION: ${{ inputs.toolchain-version }}
@@ -45,28 +53,24 @@ runs:
         if [ -z "$LLVM_VERSION" ]; then
           LLVM_VERSION="$TOOLCHAIN_VERSION"
         fi
-        
+
         TOOLCHAIN_NAME="llvm-${TOOLCHAIN_VERSION}-x86_64-macos"
         ARCHIVE="${TOOLCHAIN_NAME}.tar.gz"
         CHECKSUM="${TOOLCHAIN_NAME}.tar.gz.sha256"
         BASE_URL="https://github.com/sctg-development/macos-x86_64-toolchain/releases/download/${TOOLCHAIN_NAME}"
-        
-        echo "TOOLCHAIN_NAME=$TOOLCHAIN_NAME" >> $GITHUB_OUTPUT
-        echo "ARCHIVE=$ARCHIVE" >> $GITHUB_OUTPUT
-        echo "CHECKSUM=$CHECKSUM" >> $GITHUB_OUTPUT
-        echo "BASE_URL=$BASE_URL" >> $GITHUB_OUTPUT
-        
-        echo "TOOLCHAIN_PATH=$(pwd)/${TOOLCHAIN_NAME}" >> $GITHUB_OUTPUT
-        
+        TOOLCHAIN_PATH="$(pwd)/${TOOLCHAIN_NAME}"
+        LIBCLANG_PATH="${TOOLCHAIN_PATH}/lib"
+
         curl -fsSL -o "$ARCHIVE" "$BASE_URL/$ARCHIVE"
         curl -fsSL -o "$CHECKSUM" "$BASE_URL/$CHECKSUM"
-        
+
         shasum -a 256 -c "$CHECKSUM"
-        
+
         tar -xzf "$ARCHIVE"
-        
+
+        echo "archive-path=${TOOLCHAIN_PATH}" >> "$GITHUB_OUTPUT"
+        echo "libclang-path=${LIBCLANG_PATH}" >> "$GITHUB_OUTPUT"
+
         if [ "$SET_ENV" = 'true' ]; then
-          LIBCLANG_PATH="$TOOLCHAIN_PATH/lib"
-          echo "LIBCLANG_PATH=$LIBCLANG_PATH" >> $GITHUB_ENV
-          echo "libclang-path=$LIBCLANG_PATH" >> $GITHUB_OUTPUT
+          echo "LIBCLANG_PATH=${LIBCLANG_PATH}" >> "$GITHUB_ENV"
         fi
