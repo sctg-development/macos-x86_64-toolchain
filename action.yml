@@ -21,6 +21,10 @@ inputs:
     description: 'Version of the LLVM toolchain (e.g., "23.1.7")'
     required: false
     default: '23.1.7'
+  revision:
+    description: 'Revision of the archive for this LLVM version. Revision 1 cannot be loaded on a CI runner (missing z3/zstd); keep 2 or later.'
+    required: false
+    default: '2'
   llvm-version:
     description: 'LLVM version for libLLVM library matching (e.g., "23")'
     required: false
@@ -48,13 +52,15 @@ runs:
       env:
         TOOLCHAIN_VERSION: ${{ inputs.toolchain-version }}
         LLVM_VERSION: ${{ inputs.llvm-version }}
+        REVISION: ${{ inputs.revision }}
         SET_ENV: ${{ inputs.set-env }}
       run: |
         if [ -z "$LLVM_VERSION" ]; then
           LLVM_VERSION="$TOOLCHAIN_VERSION"
         fi
 
-        TOOLCHAIN_NAME="llvm-${TOOLCHAIN_VERSION}-x86_64-macos"
+        # Same naming as scripts/package.sh: the revision suffix is absent for revision 1 only.
+        TOOLCHAIN_NAME="llvm-${TOOLCHAIN_VERSION}-x86_64-macos${REVISION:+-r$REVISION}"
         ARCHIVE="${TOOLCHAIN_NAME}.tar.gz"
         CHECKSUM="${TOOLCHAIN_NAME}.tar.gz.sha256"
         BASE_URL="https://github.com/sctg-development/macos-x86_64-toolchain/releases/download/${TOOLCHAIN_NAME}"
