@@ -22,9 +22,9 @@ inputs:
     required: false
     default: '23.1.7'
   revision:
-    description: 'Revision of the archive for this LLVM version. Revision 1 cannot be loaded on a CI runner (missing z3/zstd); keep 2 or later.'
+    description: 'Revision of the archive for this LLVM version. Revision 1 cannot be loaded on a CI runner (missing z3/zstd); keep 3 or later.'
     required: false
-    default: '2'
+    default: '3'
   llvm-version:
     description: 'LLVM version for libLLVM library matching (e.g., "23")'
     required: false
